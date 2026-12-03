@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {SERVICES,ACTIVITIES,MICHELIN_CLOSER} from '../public/goal-metrics.js';
 
 type Viewer={role:string,account:string,username?:string};
-type Advisor={username:string,name:string,active:boolean};
+type Advisor={username:string,name:string,active:boolean,role?:string};
 
 export function prepareGoalRecord(input:any, codes:any[], advisors:Advisor[], viewer:Viewer, previous?:any){
   if(previous&&input.revision!==previous.revision)throw Error('El registro cambió. Actualiza la consulta antes de editar.');
@@ -24,7 +24,7 @@ export function prepareGoalRecord(input:any, codes:any[], advisors:Advisor[], vi
     const username=String(input[activity.id]||'');
     if(!username){activities[activity.id]=null;continue;}
     if(activity.id==='closing'&&username===MICHELIN_CLOSER.username){activities.closing={...MICHELIN_CLOSER};continue;}
-    const person=advisors.find(item=>item.username===username&&item.active);
+    const person=advisors.find(item=>item.username===username&&item.active&&item.role!=='admin');
     const original=previous?.activities[activity.id];
     if(!person&&original?.username!==username)throw Error('Selecciona una asesora activa para '+activity.name.toLowerCase());
     activities[activity.id]=person?{username:person.username,name:person.name}:original;
@@ -62,7 +62,7 @@ export async function handleGoals(
     const year=month.slice(0,4);
     const [result,accounts]=await Promise.all([
       pool.query('SELECT data FROM commercial_goals WHERE id=1'),
-      pool.query('SELECT username,name,active FROM advisor_accounts ORDER BY name')
+      pool.query('SELECT username,name,active,role FROM advisor_accounts ORDER BY name')
     ]);
     const data=result.rows[0].data;
     send(200,{records:data.records.filter((item:any)=>!item.deletedAt&&item.date.startsWith(year+'-')),targets:data.targets,accounts:accounts.rows,...(viewer.role==='admin'?{notifications:commissionEditNotifications(data)}:{})});
@@ -128,7 +128,7 @@ export async function handleGoals(
     }else{
       const previous=payload.id?data.records.find((item:any)=>item.id===payload.id&&!item.deletedAt):undefined;
       if(payload.id&&!previous)throw Error('Registro inexistente');
-      const [files,accounts]=await Promise.all([db.query('SELECT data FROM app_state WHERE id=1'),db.query('SELECT username,name,active FROM advisor_accounts')]);
+      const [files,accounts]=await Promise.all([db.query('SELECT data FROM app_state WHERE id=1'),db.query('SELECT username,name,active,role FROM advisor_accounts')]);
       after=prepareGoalRecord(payload,files.rows[0].data.codes,accounts.rows,viewer,previous);
       before=previous||null;
       if(previous)data.records[data.records.indexOf(previous)]=after;

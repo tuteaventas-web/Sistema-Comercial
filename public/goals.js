@@ -27,7 +27,7 @@ export async function renderGoals(context){
     const values=previous||{};
     const advisorOptions=activity=>{
       const existing=values.activities?.[activity.id];
-      const people=data.accounts.filter(person=>person.active||person.username===existing?.username);
+      const people=data.accounts.filter(person=>(person.active&&person.role!=='admin')||person.username===existing?.username);
       if(activity.id==='closing')people.push({...MICHELIN_CLOSER,active:true});
       if(existing&&!people.some(person=>person.username===existing.username))people.push({...existing,active:false});
       return '<option value="">Sin asignar</option>'+people.map(person=>'<option value="'+esc(person.username)+'" '+(existing?.username===person.username?'selected':'')+'>'+esc(person.name)+(person.active?'':' · Inactiva')+'</option>').join('');
@@ -97,7 +97,7 @@ export async function renderGoals(context){
 
   function draw(){
     const target=data.targets[selectedMonth]??8;
-    const active=data.accounts.filter(person=>person.active);
+    const active=data.accounts.filter(person=>person.active&&person.role!=='admin');
     const summary=monthlyMetrics(data.records,selectedMonth,target,active);
     const records=data.records.filter(record=>record.date.startsWith(selectedMonth+'-')).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt));
     const year=selectedMonth.slice(0,4);

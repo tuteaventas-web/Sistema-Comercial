@@ -9,6 +9,7 @@ ALTER TABLE advisor_accounts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON advisor_accounts FROM PUBLIC;
 INSERT INTO schema_migrations(version) VALUES (2) ON CONFLICT DO NOTHING;
 ALTER TABLE advisor_accounts ADD COLUMN IF NOT EXISTS credential_cipher text;
+ALTER TABLE advisor_accounts ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'advisor' CHECK(role IN ('admin','advisor'));
 INSERT INTO schema_migrations(version) VALUES (3) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS app_sessions(token_hash text PRIMARY KEY, role text NOT NULL, account text NOT NULL, username text, revision integer, expires timestamptz NOT NULL);
 ALTER TABLE app_sessions ENABLE ROW LEVEL SECURITY;

@@ -1,8 +1,8 @@
+import {accountLoginIdentity,initializeAccountRoles,saveAccount,deleteAccount} from './account-roles.ts';
 import {authorizeGoalDeletion} from './goal-deletion-auth.ts';
 import {handleClientEditNotifications} from './client-notifications.ts';
 import {handleGoals} from './goals.ts';
 import {verifyDeletionCredential} from './deletion-auth.ts';
-import {validateAccessPin} from './access-pin.ts';
 import http from 'node:http';
 import {editHistory} from './edit-history.ts';
 import {readFileSync,existsSync} from 'node:fs';
@@ -10,7 +10,7 @@ import {randomBytes,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
 import pg from 'pg';
 import ExcelJS from 'exceljs';
 import {initial,operate,balances} from './domain.ts';
-import {encryptCredential,decryptCredential} from './credentials.ts';
+import {decryptCredential} from './credentials.ts';
 import {previewImport} from './imports.ts';
 import {bulkTemplate} from './template.ts';
 import {parseBulk,applyBulk,deleteBulk,BulkErrors} from './bulk.ts';
@@ -27,7 +27,7 @@ async function loadSession(req:http.IncomingMessage){const token=sessionToken(re
 async function saveSession(token:string,value:Session){if(!pool){sessions.set(token,value);return;}await pool.query('DELETE FROM app_sessions WHERE expires<now()');await pool.query('INSERT INTO app_sessions(token_hash,role,account,username,revision,expires) VALUES($1,$2,$3,$4,$5,$6)',[tokenHash(token),value.role,value.account,value.username??null,value.revision??null,new Date(value.expires)]);}
 async function dropSession(req:http.IncomingMessage){const token=sessionToken(req);loaded.set(req,undefined);if(!token)return;sessions.delete(token);if(pool)await pool.query('DELETE FROM app_sessions WHERE token_hash=$1',[tokenHash(token)]);}const attempts=new Map<string,{count:number,at:number}>();
 const root=new URL('../public/',import.meta.url);const port=Number(process.env.PORT||3000);
-if(pool){await pool.query(readFileSync(new URL('../migrations/001_initial.sql',import.meta.url),'utf8'));await pool.query('INSERT INTO app_state(id,data) VALUES(1,$1) ON CONFLICT DO NOTHING',[JSON.stringify(initial())]);}
+if(pool){await pool.query(readFileSync(new URL('../migrations/001_initial.sql',import.meta.url),'utf8'));await pool.query('INSERT INTO app_state(id,data) VALUES(1,$1) ON CONFLICT DO NOTHING',[JSON.stringify(initial())]);await initializeAccountRoles(pool,process.env.ADMIN_PASSWORD_HASH||'');}
 function session(req:http.IncomingMessage){const value=loaded.get(req);return value&&value.expires>Date.now()?value:undefined;}
 function auth(req:http.IncomingMessage){return session(req)?.role==='admin';}
 function allowed(req:http.IncomingMessage,input:any){
@@ -57,22 +57,21 @@ export const server=http.createServer(async(req,res)=>{
  try{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'");
   if(req.method!=='GET'&&req.headers.origin!==url.origin){send(403,{error:'Origen no autorizado'});return;}
-  await loadSession(req);const viewer=session(req);if(viewer?.role==='advisor'){const account=await pool?.query('SELECT active,revision FROM advisor_accounts WHERE username=$1',[viewer.username]);if(!account?.rows[0]?.active||account.rows[0].revision!==viewer.revision)await dropSession(req);}
+  await loadSession(req);const viewer=session(req);if(viewer?.username){const account=await pool?.query('SELECT active,revision,role FROM advisor_accounts WHERE username=$1',[viewer.username]);if(!account?.rows[0]?.active||account.rows[0].revision!==viewer.revision||account.rows[0].role!==viewer.role)await dropSession(req);}
   if(url.pathname==='/api/client-edit-notifications'){await handleClientEditNotifications(req,pool,session(req),()=>body(req),send);return;}
   if(url.pathname==='/api/session'&&req.method==='GET'){send(200,{admin:auth(req),canEdit:!!session(req),role:session(req)?.role||'reader',account:session(req)?.account,database:!!pool,capabilities:{blockInitialFields:true,catalogReorder:true,editHistory:true,customerPeople:true,blockEditTypes:true,quantityCorrections:true}});return;}
-  if(url.pathname==='/api/login-options'&&req.method==='GET'){const accounts=pool?(await pool.query('SELECT username,name FROM advisor_accounts WHERE active=true ORDER BY name')).rows:[];send(200,{accounts});return;}
+  if(url.pathname==='/api/login-options'&&req.method==='GET'){const accounts=pool?(await pool.query('SELECT username,name,role FROM advisor_accounts WHERE active=true ORDER BY name')).rows:[];send(200,{accounts});return;}
   if(url.pathname==='/api/login'&&req.method==='POST'){
    const ip=clientAddress(req);let a=attempts.get(ip);if(!a||Date.now()-a.at>900000){a={count:0,at:Date.now()};attempts.set(ip,a);}if(++a.count>10){send(429,{error:'Demasiados intentos. Espere 15 minutos.'});return;}
-   const {password,role,username}=JSON.parse((await body(req)).toString());let account='administrador';let revision;let expected=process.env.ADMIN_PASSWORD_HASH||'';
-   if(role==='advisor'){const row=(await pool?.query('SELECT * FROM advisor_accounts WHERE username=$1 AND active=true',[String(username||'').trim().toLowerCase()]))?.rows[0];expected=row?.password_hash||'';account=row?row.name+' ('+row.username+')':'';revision=row?.revision;}
+   const {password,role,username}=JSON.parse((await body(req)).toString());const identity=await accountLoginIdentity(pool,username,role,process.env.ADMIN_PASSWORD_HASH||'');const expected=identity?.passwordHash||'';
    const [salt,hash]=expected.split(':');const actual=salt?scryptSync(String(password),salt,64):Buffer.alloc(0);const stored=hash?Buffer.from(hash,'hex'):Buffer.alloc(1);if(actual.length!==stored.length||!timingSafeEqual(actual,stored)){send(401,{error:'Usuario o PIN incorrectos, o cuenta inactiva'});return;}
-   a.count=0;const token=randomBytes(32).toString('hex');await saveSession(token,{expires:Date.now()+8*3600000,role:role==='advisor'?'advisor':'admin',account,username:role==='advisor'?String(username).trim().toLowerCase():undefined,revision});res.setHeader('Set-Cookie',`session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure}`);send(200,{ok:true,admin:role!=='advisor',canEdit:true,role:role==='advisor'?'advisor':'admin',account});return;
+   a.count=0;const token=randomBytes(32).toString('hex');await saveSession(token,{expires:Date.now()+8*3600000,role:identity!.role,account:identity!.account,username:identity!.username,revision:identity!.revision});res.setHeader('Set-Cookie',`session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure}`);send(200,{ok:true,admin:identity!.role==='admin',canEdit:true,role:identity!.role,account:identity!.account});return;
   }
   if(url.pathname==='/api/logout'&&req.method==='POST'){await dropSession(req);res.setHeader('Set-Cookie',`session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`);send(200,{ok:true});return;}
   if(req.method==='POST'&&url.pathname.startsWith('/api/')&&!session(req)){send(403,{error:'Acceso administrativo requerido'});return;}
   if(['/api/advisors/credential','/api/advisors/delete'].includes(url.pathname)&&req.method==='POST'){
    if(!auth(req)){send(403,{error:'Solo el administrador puede gestionar cuentas'});return;}if(!pool)throw Error('PostgreSQL no configurado');const p=JSON.parse((await body(req)).toString());const username=String(p.username||'').trim().toLowerCase();
-   if(url.pathname.endsWith('/delete')){confirmDeletion(req,p.deletePassword);const result=await pool.query('DELETE FROM advisor_accounts WHERE username=$1 RETURNING username',[username]);if(!result.rowCount)throw Error('Cuenta inexistente');send(200,{ok:true});}
+   if(url.pathname.endsWith('/delete')){confirmDeletion(req,p.deletePassword);await deleteAccount(pool,username);send(200,{ok:true});}
    else {const row=(await pool.query('SELECT credential_cipher FROM advisor_accounts WHERE username=$1',[username])).rows[0];if(!row)throw Error('Cuenta inexistente');send(200,{password:row.credential_cipher?decryptCredential(row.credential_cipher):null});}return;
   }
   if(url.pathname==='/api/goals'){await handleGoals(req,url,pool,session(req),()=>body(req),send,password=>authorizeGoalDeletion(pool,session(req),password,process.env.ADMIN_PASSWORD_HASH||''));return;}
@@ -80,14 +79,9 @@ export const server=http.createServer(async(req,res)=>{
    if(!auth(req)){send(403,{error:'Solo el administrador puede gestionar cuentas'});return;}
    if(!pool)throw Error('PostgreSQL no configurado');
    if(req.method==='POST'){
-    const p=JSON.parse((await body(req)).toString());const username=String(p.username||'').trim().toLowerCase();const name=String(p.name||'').trim();
-    if(!/^[a-z0-9._-]{3,60}$/.test(username)||!name||name.length>120)throw Error('Indique un usuario de 3 a 60 caracteres (letras, números, punto, guion) y un nombre de hasta 120 caracteres');
-    const old=(await pool.query('SELECT username FROM advisor_accounts WHERE username=$1',[username])).rows[0];let hash='';let encrypted:string|null=null;
-    if(p.password){validateAccessPin(p.password);const salt=randomBytes(24).toString('hex');hash=salt+':'+scryptSync(p.password,salt,64).toString('hex');encrypted=encryptCredential(p.password);}
-    if(!old&&!hash)throw Error('Defina un PIN para el nuevo asesor');
-    await pool.query("INSERT INTO advisor_accounts(username,name,password_hash,active,credential_cipher) VALUES($1,$2,$3,$4,$5) ON CONFLICT(username) DO UPDATE SET name=EXCLUDED.name,password_hash=CASE WHEN EXCLUDED.password_hash='' THEN advisor_accounts.password_hash ELSE EXCLUDED.password_hash END,active=EXCLUDED.active,revision=advisor_accounts.revision+1,credential_cipher=COALESCE(EXCLUDED.credential_cipher,advisor_accounts.credential_cipher)",[username,name,hash,p.active!==false,encrypted]);
+    const input=JSON.parse((await body(req)).toString());await saveAccount(pool,input);
    }else if(req.method!=='GET'){send(405,{error:'Método no permitido'});return;}
-   send(200,{accounts:(await pool.query('SELECT username,name,active FROM advisor_accounts ORDER BY name')).rows});return;
+   send(200,{accounts:(await pool.query('SELECT username,name,active,role,revision FROM advisor_accounts ORDER BY name')).rows});return;
   }
   if(req.method==='POST'&&['/api/import-preview'].includes(url.pathname)&&!auth(req)){send(403,{error:'Acceso administrativo requerido'});return;}
   if(url.pathname==='/api/data'&&req.method==='GET'){const s=await state();const blocks=filtered(s,url.searchParams);const visible=new Set(blocks.map((b:any)=>b.id));send(200,{...s,editHistory:editHistory(s,visible),audit:auth(req)?s.audit:undefined,loads:auth(req)?s.loads||[]:undefined,requests:undefined,requestDigests:undefined,requestResults:undefined,events:s.events.filter((e:any)=>!e.deleted).map((e:any)=>({...e,lines:e.lines.filter((l:any)=>!l.deleted&&visible.has(l.blockId))})).filter((e:any)=>e.lines.length),blocks});return;}
