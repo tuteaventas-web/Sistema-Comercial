@@ -58,6 +58,18 @@
 .goals-denial-note strong { font-size: 11px; }
 .goals-denial-note p, .goals-notes>p { margin: 3px 0; }
 .goals-record-denied .goals-record-amount { color: #8b6770; }
+.goals-pending-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.goals-pending-heading h2 { margin-bottom: 5px; }
+.goals-pending-heading>strong { font-size: 22px; white-space: nowrap; }
+.goals-pending-heading .hint { margin: 0 0 12px; }
+.goals-pending-scroll { max-height: 350px; overflow-y: auto; }
+.goals-pending-scroll thead th { position: sticky; top: 0; z-index: 1; }
+.goals-no-pending { margin: 8px 0 0; color: var(--muted); }
+.goals-payment-select { min-width: 110px; margin: 0; padding: 7px 9px; font-size: 12px; }
+.goals-payment-badge { display: inline-block; padding: 5px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.goals-payment-select.is-pending, .goals-payment-badge.is-pending { color: #885716; background: #fff6e6; border: 1px solid #f0d6a4; }
+.goals-payment-select.is-paid, .goals-payment-badge.is-paid { color: #116846; background: #eaf7f0; border: 1px solid #bee3cf; }
+.goals-payment-error { display: block; color: var(--danger); margin-top: 5px; min-width: 150px; }
 @media(max-width:700px){
  .goals-overview { grid-template-columns: 1fr; gap: 16px; }
  .goals-overview .goals-advisor-commissions { border-left: 0; border-top: 1px solid var(--line); padding: 16px 0 0; }
@@ -70,3 +82,4 @@
  .goals-form-grid, .goals-activities { grid-template-columns: 1fr; }
  .goals-module .panel { padding: 15px; }
 }
+

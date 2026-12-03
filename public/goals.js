@@ -1,4 +1,4 @@
-import {SERVICES,ACTIVITIES,monthlyMetrics,MICHELIN_CLOSER,recordCommission} from './goal-metrics.js';
+import {SERVICES,ACTIVITIES,monthlyMetrics,MICHELIN_CLOSER,recordCommission,recordPaymentStatus} from './goal-metrics.js';
 
 let selectedMonth=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima',year:'numeric',month:'2-digit'}).format(new Date()).slice(0,7);
 const money=value=>new Intl.NumberFormat('es-PE',{style:'currency',currency:'PEN'}).format(value/100);
@@ -22,6 +22,19 @@ export async function renderGoals(context){
   }
   let data;
   const find=selector=>root.querySelector(selector);
+  const findRecord=id=>data.records.find(record=>record.id===id)||(data.pendingRecords||[]).find(record=>record.id===id);
+
+  function paymentCell(record){
+    const status=recordPaymentStatus(record);
+    if(!admin)return '<span class="goals-payment-badge is-'+status+'">'+(status==='paid'?'Pagado':'Pendiente')+'</span>';
+    return '<select class="goals-payment-select is-'+status+'" data-goals-payment="'+esc(record.id)+'" aria-label="Estado de pago de '+esc(record.code)+'"><option value="pending" '+(status==='pending'?'selected':'')+'>Pendiente</option><option value="paid" '+(status==='paid'?'selected':'')+'>Pagado</option></select>';
+  }
+
+  function pendingHTML(){
+    const records=[...(data.pendingRecords||[])].sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt.localeCompare(b.createdAt));
+    const total=records.reduce((sum,record)=>sum+recordCommission(record),0);
+    return '<section class="panel goals-pending" id="goals-pending-payments" aria-label="Comisiones pendientes de pago"><div class="goals-pending-heading"><div><h2>Comisiones pendientes de pago</h2><p class="hint">'+records.length+' '+(records.length===1?'registro pendiente':'registros pendientes')+' de todos los meses y años.</p></div><strong>'+money(total)+'</strong></div>'+(records.length?'<div class="goals-table-scroll goals-pending-scroll" tabindex="0" role="region" aria-label="Registros pendientes de todos los meses"><table class="goals-table"><thead><tr><th>Fecha</th><th>Cliente / código</th><th>Servicio</th><th>Contrato</th>'+ACTIVITIES.map(activity=>'<th>'+activity.name+'</th>').join('')+'<th>Comisión</th><th>Estado</th><th>Observaciones</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>'+records.map(recordRow).join('')+'</tbody></table></div>':'<p class="goals-no-pending">No hay comisiones pendientes de pago.</p>')+'</section>';
+  }
 
   function recordForm(previous){
     const values=previous||{};
@@ -85,7 +98,7 @@ export async function renderGoals(context){
     const denial=record.commissionDenial;
     const editIcon='<svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>';
     const statusIcon=denial?'<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>':'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
-    return `<tr class="${denial?'goals-record-denied':''}"><td>${esc(record.date.split('-').reverse().join('/'))}</td><th scope="row">${esc(record.code)}</th><td>${esc(SERVICES.find(service=>service.id===record.service)?.name)}</td><td>${esc(record.contractType)}</td>${ACTIVITIES.map(activity=>'<td>'+esc(record.activities[activity.id]?.name||'—')+'</td>').join('')}<td class="goals-record-amount">${money(recordCommission(record))}${denial?'<small>Denegada</small>':''}</td><td class="goals-notes">${record.notes?'<p>'+esc(record.notes)+'</p>':denial?'':'—'}${denial?'<div class="goals-denial-note"><strong>Comisión denegada</strong><p>'+esc(denial.reason)+'</p></div>':''}</td><td><div class="goals-record-actions">${admin?'<button type="button" class="'+(denial?'':'danger')+'" data-goals-status="'+esc(record.id)+'" title="'+(denial?'Restablecer comisión':'Negar comisión')+'" aria-label="'+(denial?'Restablecer comisión de ':'Negar comisión de ')+esc(record.code)+'">'+statusIcon+'</button>':''}<button type="button" data-goals-edit="${esc(record.id)}" title="Editar comisión" aria-label="Editar comisión de ${esc(record.code)}">${editIcon}</button><button type="button" class="danger" data-goals-delete="${esc(record.id)}" title="Eliminar comisión" aria-label="Eliminar comisión de ${esc(record.code)}"><svg class="icon" aria-hidden="true"><use href="#i-delete"/></svg></button></div></td></tr>`;
+    return `<tr class="${denial?'goals-record-denied':''}"><td>${esc(record.date.split('-').reverse().join('/'))}</td><th scope="row">${esc(record.code)}</th><td>${esc(SERVICES.find(service=>service.id===record.service)?.name)}</td><td>${esc(record.contractType)}</td>${ACTIVITIES.map(activity=>'<td>'+esc(record.activities[activity.id]?.name||'—')+'</td>').join('')}<td class="goals-record-amount">${money(recordCommission(record))}${denial?'<small>Denegada</small>':''}</td><td>${paymentCell(record)}</td><td class="goals-notes">${record.notes?'<p>'+esc(record.notes)+'</p>':denial?'':'—'}${denial?'<div class="goals-denial-note"><strong>Comisión denegada</strong><p>'+esc(denial.reason)+'</p></div>':''}</td><td><div class="goals-record-actions">${admin?'<button type="button" class="'+(denial?'':'danger')+'" data-goals-status="'+esc(record.id)+'" title="'+(denial?'Restablecer comisión':'Negar comisión')+'" aria-label="'+(denial?'Restablecer comisión de ':'Negar comisión de ')+esc(record.code)+'">'+statusIcon+'</button>':''}<button type="button" data-goals-edit="${esc(record.id)}" title="Editar comisión" aria-label="Editar comisión de ${esc(record.code)}">${editIcon}</button><button type="button" class="danger" data-goals-delete="${esc(record.id)}" title="Eliminar comisión" aria-label="Eliminar comisión de ${esc(record.code)}"><svg class="icon" aria-hidden="true"><use href="#i-delete"/></svg></button></div></td></tr>`;
   }
 
   function notificationsHTML(){
@@ -106,11 +119,12 @@ export async function renderGoals(context){
       return {month,...monthlyMetrics(data.records,month,data.targets[month]??8)};
     });
     root.innerHTML=`<div class="goals-toolbar"><label>Mes de consulta<input id="goals-month" type="month" value="${selectedMonth}" required></label><div class="goals-toolbar-actions"><button type="button" id="goals-refresh">Actualizar</button>${admin?'<button type="button" id="goals-target">Modificar meta</button>':''}<button type="button" id="goals-new" class="primary">+ Registrar comisión</button></div></div>
-      ${notificationsHTML()}
+      ${pendingHTML()}
       <section class="panel goals-overview"><div class="goals-progress"><div class="goals-progress-heading"><div><span class="goals-eyebrow">META COMPARTIDA · ${esc(monthName(selectedMonth))}</span><h2>${summary.sales} <small>de ${target} ventas cerradas</small></h2></div><strong class="goals-percentage">${summary.percentage}%</strong></div><progress max="${target}" value="${Math.min(summary.sales,target)}" aria-label="Avance de la meta mensual compartida"></progress><p>${summary.sales>=target?'Meta cumplida':(target-summary.sales)+' ventas pendientes'} · Participan todas las asesoras activas.</p></div><aside class="goals-advisor-commissions"><h2>Comisiones del mes por asesora</h2><dl>${summary.people.filter(person=>person.username!=='external:michelin'&&person.total>0).map(person=>`<div><dt>${esc(person.name)}</dt><dd>${money(person.total)}</dd></div>`).join('')||'<div><dt>Sin comisiones en este mes</dt><dd>—</dd></div>'}</dl></aside></section>
       ${admin?`<section class="panel"><h2>Resumen mensual por asesora</h2><div class="goals-table-scroll" tabindex="0" role="region" aria-label="Comisiones por asesora"><table class="goals-table"><thead><tr><th>Asesora</th><th>Cierre</th><th>Firma</th><th>Registro</th><th>Total del mes</th><th>Ventas cerradas</th></tr></thead><tbody>${summary.people.map(person=>`<tr><th scope="row">${esc(person.name)}</th><td>${money(person.closing)}</td><td>${money(person.signature)}</td><td>${money(person.registration)}</td><td><strong>${money(person.total)}</strong></td><td>${person.sales}</td></tr>`).join('')}<tr class="goals-total"><th scope="row">Total del equipo</th>${ACTIVITIES.map(activity=>'<td>'+money(summary.people.reduce((sum,person)=>sum+person[activity.id],0))+'</td>').join('')}<td>${money(summary.total)}</td><td>${summary.sales}</td></tr></tbody></table></div></section>`:""}
-      <section class="panel"><h2>Registro de comisiones</h2><p class="hint">${records.length} ${records.length===1?'registro':'registros'} en ${esc(monthName(selectedMonth))}.</p><div class="goals-table-scroll" tabindex="0" role="region" aria-label="Registro mensual de comisiones"><table class="goals-table"><thead><tr><th>Fecha</th><th>Cliente / código</th><th>Servicio</th><th>Contrato</th>${ACTIVITIES.map(activity=>'<th>'+activity.name+'</th>').join('')}<th>Comisión</th><th>Observaciones</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>${records.length?records.map(recordRow).join(''):'<tr><td colspan="10" class="goals-empty">Aún no hay registros en este mes.</td></tr>'}</tbody></table></div></section>
+      <section class="panel" id="goals-records"><h2>Registro de comisiones</h2><p class="hint">${records.length} ${records.length===1?'registro':'registros'} en ${esc(monthName(selectedMonth))}.</p><div class="goals-table-scroll" tabindex="0" role="region" aria-label="Registro mensual de comisiones"><table class="goals-table"><thead><tr><th>Fecha</th><th>Cliente / código</th><th>Servicio</th><th>Contrato</th>${ACTIVITIES.map(activity=>'<th>'+activity.name+'</th>').join('')}<th>Comisión</th><th>Estado</th><th>Observaciones</th><th><span class="sr-only">Acciones</span></th></tr></thead><tbody>${records.length?records.map(recordRow).join(''):'<tr><td colspan="11" class="goals-empty">Aún no hay registros en este mes.</td></tr>'}</tbody></table></div></section>
       <section class="panel"><h2>Estadísticas mensuales · ${year}</h2><p class="hint">${admin?'Ventas cerradas, cumplimiento y comisiones de los doce meses.':'Avance del equipo en los doce meses.'}</p><div class="goals-month-chart ${admin?"":"is-advisor"}">${months.map(item=>`<button type="button" data-goals-month="${item.month}" class="goals-month-bar ${item.month===selectedMonth?'is-selected':''}" aria-label="${esc(monthName(item.month))}, ${item.sales} de ${item.target} ventas, ${item.percentage}%"><span>${esc(monthName(item.month).split(' ')[0])}</span><span class="goals-chart-track"><span style="width:${Math.min(item.percentage,100)}%"></span></span><strong>${item.sales}/${item.target}</strong>${admin?'<small>'+money(item.total)+'</small>':''}</button>`).join('')}</div></section>
+      ${notificationsHTML()}
       <details class="panel goals-rates"><summary>Tabla de tarifas de comisión</summary><div class="goals-table-scroll"><table class="goals-table"><thead><tr><th>Actividad</th>${SERVICES.filter(service=>!service.legacy).map(service=>'<th>'+service.name+'</th>').join('')}</tr></thead><tbody>${ACTIVITIES.map(activity=>'<tr><th>'+activity.name+'</th>'+SERVICES.filter(service=>!service.legacy).map(service=>'<td>'+money(service.rates[activity.id])+'</td>').join('')+'</tr>').join('')}<tr class="goals-total"><th>Total</th>${SERVICES.filter(service=>!service.legacy).map(service=>'<td>'+money(Object.values(service.rates).reduce((sum,value)=>sum+value,0))+'</td>').join('')}</tr></tbody></table></div></details>`;
     root.querySelectorAll('[data-review-goal-edit]').forEach(button=>button.onclick=async()=>{
       button.disabled=true;
@@ -120,9 +134,24 @@ export async function renderGoals(context){
     find('#goals-month').onchange=event=>{if(event.target.validity.valid&&event.target.value){selectedMonth=event.target.value;refresh();}};
     find('#goals-refresh').onclick=refresh;
     find('#goals-new').onclick=()=>recordForm();
-    root.querySelectorAll('[data-goals-edit]').forEach(button=>button.onclick=()=>recordForm(data.records.find(record=>record.id===button.dataset.goalsEdit)));
-    root.querySelectorAll('[data-goals-delete]').forEach(button=>button.onclick=()=>deleteRecordForm(data.records.find(record=>record.id===button.dataset.goalsDelete)));
-    root.querySelectorAll('[data-goals-status]').forEach(button=>button.onclick=()=>commissionStatusForm(data.records.find(record=>record.id===button.dataset.goalsStatus)));
+    root.querySelectorAll('[data-goals-payment]').forEach(select=>select.onchange=async()=>{
+      const record=findRecord(select.dataset.goalsPayment);
+      const previous=recordPaymentStatus(record);
+      const controls=[...root.querySelectorAll('[data-goals-payment]')].filter(control=>control.dataset.goalsPayment===record.id);
+      controls.forEach(control=>control.disabled=true);
+      clearTimeout(refreshTimer);
+      try{
+        await api('goals',{kind:'paymentStatus',key:globalThis.crypto.randomUUID(),data:{id:record.id,revision:record.revision,status:select.value}});
+        await refresh();
+      }catch(error){
+        controls.forEach(control=>{control.disabled=false;control.value=previous;});
+        const message=document.createElement('small');message.setAttribute('role','alert');message.className='goals-payment-error';message.textContent=error.message;select.after(message);
+        if(root.isConnected)refreshTimer=setTimeout(poll,30000);
+      }
+    });
+    root.querySelectorAll('[data-goals-edit]').forEach(button=>button.onclick=()=>recordForm(findRecord(button.dataset.goalsEdit)));
+    root.querySelectorAll('[data-goals-delete]').forEach(button=>button.onclick=()=>deleteRecordForm(findRecord(button.dataset.goalsDelete)));
+    root.querySelectorAll('[data-goals-status]').forEach(button=>button.onclick=()=>commissionStatusForm(findRecord(button.dataset.goalsStatus)));
     root.querySelectorAll('[data-goals-month]').forEach(button=>button.onclick=()=>{selectedMonth=button.dataset.goalsMonth;draw();});
     if(admin)find('#goals-target').onclick=()=>form('Modificar meta mensual',field('Meta compartida del equipo','quantity','number',target)+'<p class="hint">Se aplicará a '+esc(monthName(selectedMonth))+'.</p>',async(values,key)=>{
       await api('goals',{kind:'target',key,data:{month:selectedMonth,quantity:Number(values.get('quantity')),previous:target}});
@@ -151,3 +180,4 @@ export async function renderGoals(context){
   }
   await refresh();
 }
+

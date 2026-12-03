@@ -18,6 +18,9 @@ export function activityCommission(record,activity){
 export function recordCommission(record){
   return ACTIVITIES.reduce((total,activity)=>total+activityCommission(record,activity.id),0);
 }
+export function recordPaymentStatus(record){
+  return record?.payment?.status==='paid'?'paid':'pending';
+}
 export function monthlyMetrics(records, month, target=8, accounts=[]){
   const people=new Map(accounts.map(person=>[person.username,{username:person.username,name:person.name,sales:0,closing:0,signature:0,registration:0,total:0}]));
   let sales=0,total=0;
@@ -37,3 +40,4 @@ export function monthlyMetrics(records, month, target=8, accounts=[]){
   }
   return {sales,total,target,percentage:Math.round(sales/target*1000)/10,people:[...people.values()]};
 }
+

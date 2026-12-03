@@ -1,7 +1,7 @@
 import type http from 'node:http';
 import type {Pool} from 'pg';
 import {createHash,randomUUID} from 'node:crypto';
-import {SERVICES,ACTIVITIES,MICHELIN_CLOSER} from '../public/goal-metrics.js';
+import {SERVICES,ACTIVITIES,MICHELIN_CLOSER,recordPaymentStatus} from '../public/goal-metrics.js';
 
 type Viewer={role:string,account:string,username?:string};
 type Advisor={username:string,name:string,active:boolean,role?:string};
@@ -37,6 +37,7 @@ export function prepareGoalRecord(input:any, codes:any[], advisors:Advisor[], vi
     date,codeId,code,service:service.id,contractType:input.contractType,
     activities,rates:{...service.rates,closing:activities.closing?.username===MICHELIN_CLOSER.username?0:service.rates.closing},notes,
     commissionDenial:previous?.commissionDenial||null,
+    payment:previous?.payment||{status:'pending'},
     createdBy:previous?.createdBy||(viewer.role==='admin'?'administrador':viewer.username),
     createdAt:previous?.createdAt||new Date().toISOString(),
     updatedBy:viewer.account,updatedAt:new Date().toISOString()
@@ -65,16 +66,18 @@ export async function handleGoals(
       pool.query('SELECT username,name,active,role FROM advisor_accounts ORDER BY name')
     ]);
     const data=result.rows[0].data;
-    send(200,{records:data.records.filter((item:any)=>!item.deletedAt&&item.date.startsWith(year+'-')),targets:data.targets,accounts:accounts.rows,...(viewer.role==='admin'?{notifications:commissionEditNotifications(data)}:{})});
+    const activeRecords=data.records.filter((item:any)=>!item.deletedAt);
+    send(200,{records:activeRecords.filter((item:any)=>item.date.startsWith(year+'-')),pendingRecords:activeRecords.filter((item:any)=>recordPaymentStatus(item)==='pending'),targets:data.targets,accounts:accounts.rows,...(viewer.role==='admin'?{notifications:commissionEditNotifications(data)}:{})});
     return;
   }
   if(req.method!=='POST'){send(405,{error:'Método no permitido'});return;}
   const input=JSON.parse((await readBody()).toString());
-  if(!['record','target','commissionStatus','reviewEdits','deleteRecord'].includes(input.kind))throw Error('Operación inválida');
+  if(!['record','target','commissionStatus','paymentStatus','reviewEdits','deleteRecord'].includes(input.kind))throw Error('Operación inválida');
   if(input.kind==='reviewEdits'&&viewer.role!=='admin'){send(403,{error:'Solo el administrador puede revisar las modificaciones'});return;}
   if(typeof input.key!=='string'||input.key.length<8||input.key.length>100)throw Error('Identificador de operación inválido');
   if(input.kind==='target'&&viewer.role!=='admin'){send(403,{error:'Solo el administrador puede modificar la meta'});return;}
   if(input.kind==='commissionStatus'&&viewer.role!=='admin'){send(403,{error:'Solo el administrador puede negar o restablecer una comisión'});return;}
+  if(input.kind==='paymentStatus'&&viewer.role!=='admin'){send(403,{error:'Solo el administrador puede cambiar el estado de pago'});return;}
   if(input.kind==='deleteRecord'){
     if(!authorizeDeletion)throw Error('La verificación de contraseña no está disponible');
     await authorizeDeletion(input.data?.deletePassword);
@@ -107,6 +110,15 @@ export async function handleGoals(
       before=previous;
       const at=new Date().toISOString();
       after={...previous,revision:previous.revision+1,deletedAt:at,deletedBy:viewer.account,updatedAt:at,updatedBy:viewer.account};
+      data.records[data.records.indexOf(previous)]=after;
+    }else if(input.kind==='paymentStatus'){
+      const previous=data.records.find((item:any)=>item.id===payload.id&&!item.deletedAt);
+      if(!previous)throw Error('Registro inexistente o eliminado');
+      if(payload.revision!==previous.revision)throw Error('El registro cambió. Actualiza la consulta.');
+      if(!['paid','pending'].includes(payload.status))throw Error('Selecciona Pagado o Pendiente');
+      const at=new Date().toISOString();
+      before=previous;
+      after={...previous,revision:previous.revision+1,payment:{status:payload.status,paidAt:payload.status==='paid'?at:null,updatedBy:viewer.account,updatedAt:at},updatedAt:at,updatedBy:viewer.account};
       data.records[data.records.indexOf(previous)]=after;
     }else if(input.kind==='target'){
       if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(payload.month)||!Number.isSafeInteger(payload.quantity)||payload.quantity<1||payload.quantity>10000)throw Error('Indica un mes y una meta entera mayor a cero');
@@ -141,3 +153,4 @@ export async function handleGoals(
   }catch(error){await db.query('ROLLBACK');throw error;}
   finally{db.release();}
 }
+
